@@ -12,7 +12,9 @@ const BY_TYPE = { cafe: "Cafe", fast_food: "Fast food", bar: "Bar", pub: "Pub", 
   bakery: "Bakery", pastry: "Sweets", confectionery: "Sweets", coffee: "Coffee shop", tea: "Tea" };
 const CUISINES = { noodles: "Noodle", ramen_noodle: "Ramen", beef_bowl: "Gyudon", bbq: "Barbecue", steak: "Steak house", fried_chicken: "Chicken",
   shabu_shabu: "Shabu shabu", "shabu-shabu": "Shabu shabu", hotpot: "Hot pot", coffee: "Coffee shop", tapioca: "Bubble tea", fried_food: "Friture",
-  doughnut: "Donut", family_restaurant: "Diner" };
+  doughnut: "Donut", family_restaurant: "Diner", tonkotsu: "Ramen", jiro: "Ramen", domburi: "Donburi", rice_bowl: "Donburi", tempra: "Tempura",
+  italian_pizza: "Pizza", beef_steak: "Steak house", bar_and_grill: "Grill", black_tea: "Tea", "日本料理": "Japanese", "寿司": "Sushi", "ラーメン": "Ramen",
+  "焼肉": "Yakiniku", "フランス料理": "French", "ベトナム料理": "Vietnamese" };
 
 const found = new Map(); // what the last searches gave, for the page that is opened next
 
@@ -24,33 +26,45 @@ const idOf = (p) => `${TYPES[p.osm_type]}/${p.osm_id}`;
 function place(p) {
   if (p.countrycode !== "JP") {
     const street = [p.street, p.housenumber].filter(Boolean).join(" ");
-    return { area: p.city || p.district || p.county || "", address: unique([street, [p.postcode, p.city].filter(Boolean).join(" "), p.state]).join(", ") };
+    return { area: p.city || p.district || p.county || "", address: unique([street, [p.postcode, p.city].filter(Boolean).join(" "), p.state]).join(", "), pref: "" };
   }
   const local = /[都道府県]$/;
   const pref = p.state || (local.test(p.city || "") ? p.city : "");
   const area = unique([p.city, p.district]).filter((x) => x !== pref).join("");
   // the block is a number; a street with a name is no part of an address in Japan
   const block = /^[\d-]+$/.test(p.street || "") ? p.street : "";
-  return { area: area || pref, address: pref + area + (p.locality || "") + [block, p.housenumber].filter(Boolean).join("-") };
+  return { area: area || pref, address: pref + area + (p.locality || "") + [block, p.housenumber].filter(Boolean).join("-"), pref };
 }
 
-// The address as the tags have it, for the few places that have one there.
-function tagged(t) {
-  if (t["addr:full"]) return t["addr:full"];
+// The address as the tags have it, for the few places that have a whole one
+// there. People fill them in differently: a part may repeat the one before, and
+// the prefecture may be missing or written with the city.
+const PREF = /^(東京都|北海道|京都府|大阪府|[^\s\d]{2,3}県)/;
+function tagged(t, pref) {
+  const full = t["addr:full"] || "";
+  if (full && !(pref && /[A-Za-z]{3}/.test(full))) return full;
   if (!t["addr:neighbourhood"] && !t["addr:quarter"] || !t["addr:city"]) return "";
-  return [t["addr:province"], t["addr:county"], t["addr:city"], t["addr:suburb"], t["addr:quarter"], t["addr:neighbourhood"]].filter(Boolean).join("") +
-    [t["addr:block_number"], t["addr:housenumber"]].filter(Boolean).join("-");
+  let out = "";
+  for (const key of ["province", "county", "city", "suburb", "quarter", "neighbourhood"]) {
+    const part = (t[`addr:${key}`] || "").trim();
+    if (!out.includes(part)) out = part.startsWith(out) ? part : out + part;
+  }
+  if (!PREF.test(out)) out = pref + out;
+  if (!PREF.test(out) || /[A-Za-z\s]/.test(out)) return "";
+  const block = t["addr:block_number"] || "", house = t["addr:housenumber"] || "";
+  const number = block && house.startsWith(`${block}-`) ? house : [block, house].filter(Boolean).join("-");
+  return out + (/\d$/.test(out) && /^\d/.test(number) ? "-" : "") + number;
 }
 
 const DAYS = { Mo: "月", Tu: "火", We: "水", Th: "木", Fr: "金", Sa: "土", Su: "日", PH: "祝" };
 function hours(text) {
   if (!text || ikki.lang !== "ja") return text || "";
-  return text.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAYS[d]).replace(/\b(off|closed)\b/g, "休み").replace(/^24\/7$/, "24時間").replace(/\s*;\s*/g, "、");
+  return text.replace(/\bMo-Su\b/g, "毎日").replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAYS[d]).replace(/\b(off|closed)\b/gi, "休み").replace(/^24\/7$/, "24時間").replace(/\s*;\s*/g, "、");
 }
 
 function phone(text) {
   const one = (text || "").split(";")[0].trim();
-  return ikki.lang === "ja" ? one.replace(/^\+81[\s-]*(?:\(0\))?/, "0").replace(/\s+/g, "-") : one;
+  return ikki.lang === "ja" ? one.replace(/^(?:\+|00)81[\s-]*(?:\(0\)|0)?/, "0").replace(/\s+/g, "-") : one;
 }
 
 function genres(t) {
@@ -101,7 +115,7 @@ ikki.source("openstreetmap", {
       genres: genres(t),
       specifics: { fields: {
         area: where.area,
-        address: tagged(t) || where.address,
+        address: tagged(t, where.pref) || where.address,
         hours: hours(t.opening_hours),
         phone: phone(t.phone || t["contact:phone"]),
         website: /^https?:\/\//.test(site) ? site : site && `https://${site}`,

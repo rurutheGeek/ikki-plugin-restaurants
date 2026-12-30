@@ -74,6 +74,33 @@ test("what is known about a place", async () => {
   assert.deepEqual(fields, { area: "New York", address: "Carmine Street 7, 10014 New York, New York", hours: "24/7", phone: "+1 212 555 0100", website: "" });
 });
 
+test("addresses as people write them", async () => {
+  const at = async (addr, found = saizeriya.properties) => {
+    const full = Object.fromEntries(Object.entries(addr).map(([k, v]) => [`addr:${k}`, v]));
+    const osm = load("ja", (url) => Response.json(url.host === "overpass-api.de" ? { elements: [{ lat: 1, lon: 2, tags: { name: "x", ...full } }] }
+      : { features: [{ properties: found }] }));
+    return (await osm.details({ identifier: "node/2" })).specifics.fields.address;
+  };
+  const kanda = { county: "東京都", province: "東京都", city: "千代田区", quarter: "神田須田町", neighbourhood: "1丁目", block_number: "13" };
+  assert.equal(await at(kanda), "東京都千代田区神田須田町1丁目13");
+  assert.equal(await at({ city: "札幌市", suburb: "中央区", neighbourhood: "北1条西4丁目", block_number: "1" }, starbucks.properties), "北海道札幌市中央区北1条西4丁目1");
+  assert.equal(await at({ province: "大阪府", city: "大阪府大阪市", suburb: "中央区", quarter: "心斎橋筋", neighbourhood: "2", block_number: "5", housenumber: "5-1" }), "大阪府大阪市中央区心斎橋筋2-5-1");
+  for (const bad of [{ city: "Chuo", neighbourhood: "Ginza" }, { full: "Japan, Tokyo, Shinjuku" }]) assert.equal(await at(bad), "東京都新宿区西新宿一丁目");
+});
+
+test("hours, phone numbers and genres in Japanese", async () => {
+  const about = async (more) => {
+    const osm = load("ja", (url) => Response.json(url.host === "overpass-api.de" ? { elements: [{ tags: { name: "x", ...more } }] } : {}));
+    return osm.details({ identifier: "node/2" });
+  };
+  const hours = async (h) => (await about({ opening_hours: h })).specifics.fields.hours, phone = async (n) => (await about({ phone: n })).specifics.fields.phone;
+  assert.equal(await hours("Mo-Su 11:00-23:00"), "毎日 11:00-23:00");
+  assert.equal(await hours("Mo-Fr 10:00-20:00; Su,PH Off"), "月-金 10:00-20:00、日,祝 休み");
+  assert.equal(await phone("0081 3 5298 7010"), "03-5298-7010");
+  assert.equal(await phone("+81 (0)92-771-0880"), "092-771-0880");
+  assert.deepEqual((await about({ cuisine: "日本料理;soup_curry" })).genres, ["Japanese", "Soup curry"]);
+});
+
 test("a place that was just found needs one question", async () => {
   const osm = load("ja", world);
   await osm.search({ query: "x" });
